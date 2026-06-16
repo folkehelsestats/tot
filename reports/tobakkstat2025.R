@@ -106,7 +106,7 @@ vennStat <- hd_make(comList, "venn", backend = "ggplot2", value_suffix = "%", us
 vennStat
 
 ## With highcharter, need to calculate the full values for each set and
-## intersection For example, the value for "Røyk" should include all who use
+## intersection. For example, the value for "Røyk" should include all who use
 ## "Røyk", including those who also use "Snus" and/or "Esig". The same applies
 ## to the intersections, which should reflect the total count of individuals in
 ## those categories. The function to_full_venn calculates the full values for
@@ -114,6 +114,8 @@ vennStat
 ## of sets. It iterates through each row of the dataframe, checks which sets are
 ## included in the id column, and sums the values for those sets to get the full
 ## value for that row.
+
+hd_make(comList, "venn") #This doesn't work
 
 dvv <- data.table::copy(dfv)
 
@@ -131,7 +133,14 @@ to_full_venn <- function(df, id_col = "id", value_col = "value") {
 }
 
 df2 <- to_full_venn(dvv)
-df_full[c("name", "id", "value", "full_value")]
+df2[,c("name", "id", "value", "full_value")]
+data.table::setnames(df2, c("value", "full_value"), c("sub_val", "value"))
+df2[, sub_val := NULL]
+
+comHigh <- highdir::hd_venn_df(df = df2)
+
+hd_make(comHigh, "venn", backend = "highcharter")
+
 
 
 # Dual bruker, combi 3 bruker inkludert ------------------------------------------
