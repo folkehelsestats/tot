@@ -1,0 +1,376 @@
+---
+title: "Avgiftsbasert_omsetning_tobakk"
+format: html
+editor: visual
+---
+
+
+# Importere filer
+
+```{r}
+
+# Pakker
+library(data.table)
+library(readxl)
+library(openxlsx)
+
+
+# For å kunne lese æ, ø, å:
+Sys.setlocale("LC_ALL", "nb-NO.UTF-8")
+
+# Les inn og konverter data til data.table
+
+dt <- as.data.table(
+  read_excel("O:/Prosjekt/Rusdata/Omsetning/Særavgiftsrapporter_originalfiler/TAD Tobakk 2010-2025.xlsx")
+)
+
+
+# Gi varegruppenavn:
+setnames(
+  dt,
+  old = c("201", "301", "101", "501", "401"),
+  new = c(
+    "Sigaretter",
+    "Royketobakk",
+    "Sigarer",
+    "Snus",
+    "Skratobakk"
+  )
+)
+
+
+```
+# Avgiftsbasert omsetning av tobakk i tonn per år:
+
+```{r}
+
+
+# Summerer per år og konverter fra kg til tonn:
+aar_tabell <- dt[
+  ,
+  .(
+    Sigaretter  = sum(Sigaretter,  na.rm = TRUE) / 1000,
+    Royketobakk = sum(Royketobakk, na.rm = TRUE) / 1000,
+    Sigarer     = sum(Sigarer,     na.rm = TRUE) / 1000,
+    Snus        = sum(Snus,        na.rm = TRUE) / 1000,
+    Skratobakk  = sum(Skratobakk,  na.rm = TRUE) / 1000
+  ),
+  by = Aar
+]
+
+# Lag totaltall per år: 
+aar_tabell[
+  ,
+  Totalt := Sigaretter + Royketobakk + Sigarer + Snus + Skratobakk
+]
+
+# Runde tallene til en desimal:
+vars_tonn <- c(
+  "Sigaretter",
+  "Royketobakk",
+  "Sigarer",
+  "Snus",
+  "Skratobakk",
+  "Totalt"
+)
+
+aar_tabell[
+  ,
+  (vars_tonn) := lapply(.SD, round, digits = 1),
+  .SDcols = vars_tonn
+]
+
+
+# Eksporter tallene til Excel:
+
+write.xlsx(
+  aar_tabell,
+  file = "O:/Prosjekt/Rusdata/Omsetning/Særavgiftsrapporter_originalfiler/omsatt_tobakk_per_aar_tonn.xlsx",
+  overwrite = TRUE
+)
+
+
+```
+
+## API-løsning for å hente befolkningtall fra statistikkbank
+
+```{r}
+install.packages(c("httr", "jsonlite"))  # kun første gang
+library(httr)
+library(jsonlite)
+library(data.table)
+
+
+# Hent data direkte fra API-lenke:
+url <- "https://statistikk-data.fhi.no/api/open/v1/nokkel/Table/338/data"
+
+
+# Funker ikke.
+
+```
+
+
+
+
+### Tall som rapporteres til OECD:
+Beskrevet beregningsmåte til OECD per februar 2026:
+
+Legg sammen tall fra skatteetaten om netto mengde for tobakksvarer i gram og stykk fra deres rapporter per måned. Det inkluderer mengde for følgende grupper:
+	101	Sigarer
+	201	Sigaretter
+	301	Røyketobakk
+	401	Skråtobakk
+	501	Snus
+	
+	2. Summer netto mengde for alle kategoriene for juli-desember 2024 og januar-juni 2025.
+	
+	3. Hent befolkningstall for aldergruppe 15 år og eldre () for 2025 fra SSB ved å f.eks. summere følgende aldergrupper:
+	15-19 år
+	20-24 år
+	25-29 år
+	30-34 år
+	35-39 år
+	40-44 år
+	45-49 år
+	50-54 år
+	55-59 år
+	60-64 år
+	65-69 år
+	70-74 år
+	75-79 år
+	80-84 år
+	85-89 år
+	90-94 år
+	95-99 år
+	100 år eller eldre
+	
+	Befolkning – SSB: https://www.ssb.no/befolkning/folketall/statistikk/befolkning eller vår statistikkbank:
+	https://statistikk.fhi.no/nokkel/iIALHYpjwwxCYECV9iAnanUAYXxFBhFZdQW1M7T5EeA?GEO=0&AAR=2012_2012,2013_2013,2014_2014,2015_2015,2016_2016,2017_2017,2018_2018,2019_2019,2020_2020,2021_2021,2022_2022,2023_2023,2024_2024,2025_2025&KJONN=0&ALDER=0_120,15_19,20_24,25_44,25_29,30_34,35_39,40_44,45_74,45_49,50_54,55_59,60_64,65_79,75_79,80_120,80_84,85_89,90_120,90_94,95_99,100_120&MEASURE_TYPE=TELLER
+	
+	4. Del total mengde tobakk i gram på antallet i befolkningen fra punkt 3. Det gir tobakk i gram per capita (15+).
+
+# Gra, per år per capita 15 år og eldre (hele år)
+
+```{r}
+# Befolkningstabell fra importeres (den er lastet ned fra statistikkbanken):
+
+bef_raw <- as.data.table(
+  read_excel("O:/Prosjekt/Rusdata/Omsetning/Folketall/Folketall.xlsx")
+)
+
+# Filtrere på kjønn og alder:
+bef_filtrert <- bef_raw[
+  Geografi == "Hele landet" &
+    Kjønn == "kjønn samlet"
+]
+
+alder_15plus <- c(
+  "15-19 år",
+  "20-24 år",
+  "25-44 år",
+  "45-74 år",
+  "75-79 år",
+  "80 år +"
+)
+
+bef_15 <- bef_filtrert[
+  Alder %in% alder_15plus,
+  .(Bef_15 = sum(antall, na.rm = TRUE)),
+  by = År
+]
+
+# Riktig variabelnavn mm:
+setnames(bef_15, "År", "Aar")
+aar_tabell[, Aar := as.integer(Aar)]
+bef_15[, Aar := as.integer(Aar)]
+
+# Slå sammen omsetning og befolkning 2012-2025
+dt_pc <- merge(
+  aar_tabell[Aar >= 2012 & Aar <= 2025],
+  bef_15[Aar >= 2012 & Aar <= 2025],
+  by = "Aar",
+  all.x = TRUE
+)
+
+# KOnverter per gram per capita 15+) per år:
+vars_tonn <- c(
+  "Sigaretter",
+  "Royketobakk",
+  "Sigarer",
+  "Snus",
+  "Skratobakk",
+  "Totalt"
+)
+
+dt_pc[
+  ,
+  paste0(vars_tonn, "_g_pc") :=
+    lapply(
+      .SD,
+      function(x) (x * 1e6) / Bef_15
+    ),
+  .SDcols = vars_tonn
+]
+
+
+# Lag tabell # FÅR IKKE SAMME TALL SOM FHI:
+  pc_tabell <- dt_pc[
+  ,
+  .(
+    Aar,
+    Sigaretter_g_pc,
+    Royketobakk_g_pc,
+    Sigarer_g_pc,
+    Snus_g_pc,
+    Skratobakk_g_pc,
+    Totalt_g_pc
+  )
+]
+  
+# Eksporter tallene til Excel:
+
+write.xlsx(
+  pc_tabell,
+  file = "O:/Prosjekt/Rusdata/Omsetning/Særavgiftsrapporter_originalfiler/omsatt_tobakk_per_aar_g_capita.xlsx",
+  overwrite = TRUE
+)
+
+
+```
+
+# Tonn per år per capita 15 år og eldre i sesongår (juli til juni)
+
+
+```{r}
+
+# Definerer at året er juli til juni (sesongår) - som rapporteres til OECD.
+dt[
+  ,
+  Aar_juli_juni := fifelse(Mnd >= 7, Aar + 1L, Aar)
+]
+
+# Summerer per sesongår og konverterer til tonn:
+aar_jj_tabell <- dt[
+  ,
+  .(
+    Sigaretter  = sum(Sigaretter,  na.rm = TRUE) / 1000,
+    Royketobakk = sum(Royketobakk, na.rm = TRUE) / 1000,
+    Sigarer     = sum(Sigarer,     na.rm = TRUE) / 1000,
+    Snus        = sum(Snus,        na.rm = TRUE) / 1000,
+    Skratobakk  = sum(Skratobakk,  na.rm = TRUE) / 1000
+  ),
+  by = Aar_juli_juni
+]
+
+# Lager totaltall per juli-juni (sesongår:)
+aar_jj_tabell[
+  ,
+  Totalt := Sigaretter + Royketobakk + Sigarer + Snus + Skratobakk
+]
+
+# Kobler på befolkning:
+setnames(aar_jj_tabell, "Aar_juli_juni", "Aar")
+
+aar_jj_tabell[, Aar := as.integer(Aar)]
+bef_15[, Aar := as.integer(Aar)]
+
+dt_jj_pc <- merge(
+  aar_jj_tabell,
+  bef_15,
+  by = "Aar",
+  all.x = TRUE
+)
+
+# Tonn i gram per capira (15+)
+vars_tonn <- c(
+  "Sigaretter",
+  "Royketobakk",
+  "Sigarer",
+  "Snus",
+  "Skratobakk",
+  "Totalt"
+)
+
+dt_jj_pc[
+  ,
+  paste0(vars_tonn, "_g_pc") :=
+    lapply(
+      .SD,
+      function(x) (x * 1e6) / Bef_15
+    ),
+  .SDcols = vars_tonn
+]
+
+# Endelig tabell
+pc_jj_tabell <- dt_jj_pc[
+  ,
+  .(
+    Aar,
+    Sigaretter_g_pc,
+    Royketobakk_g_pc,
+    Sigarer_g_pc,
+    Snus_g_pc,
+    Skratobakk_g_pc,
+    Totalt_g_pc
+  )
+]
+
+```
+
+
+
+# Avgiftsbasert omsetning av tobakk i gram per innbygger 15 år og eldre per år
+
+
+
+
+```{r}
+
+
+
+```
+
+
+
+
+
+```{r}
+
+
+```
+
+
+
+```{r}
+
+
+```
+
+
+```{r}
+
+
+```
+
+
+```{r}
+
+
+```
+
+```{r}
+
+
+```
+
+```{r}
+
+
+```
+
+```{r}
+
+
+```
+
+
