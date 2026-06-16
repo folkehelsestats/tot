@@ -1171,9 +1171,58 @@ Svaralternativene på spørsmålene over er like, både før og etter 2023/2024.
 
 ```
 
+## Antall sigaretter og snus uvektet til SSB:
+
 ```{r}
+install.packages("httr")
+install.packages("jsonlite")
+library(httr)
+library(jsonlite)
+
+# Definer URL-en for APIet
+url <- "https://data.ssb.no/api/pxwebapi/v2/tables/04475/data?lang=no&outputFormat=json-stat2&valuecodes[Tid]=2023K1,2023K2,2023K3,2023K4,2024K1,2024K2,2024K3,2024K4,2025K1,2025K2,2025K3,2025K4&valuecodes[Alkohol]=*&valuecodes[ContentsCode]=*&heading=ContentsCode,Alkohol&stub=Tid"
+
+# Gjør forespørselen
+response <- GET(url)
+
+
+# Sjekk statuskoden
+if (status_code(response) == 200) {
+  # Konverter JSON-data til R
+  data <- fromJSON(content(response, as = "text"), flatten = TRUE)
+  
+  # Sjekk strukturen på dataene
+  str(data)
+} else {
+  print("Feil ved henting av data")
+}
+
+# Anta at data er i en liste
+df <- as.data.frame(data$data)
+
+# Sjekk de første radene
+head(df)
 
 ```
+
+
+```{r}
+
+
+  # RØYK, uvektet:
+dt_export <- dt_w |>
+  select(
+    aar, N, sum_totnroyk,
+    As.2.1, As2.2, As2.3, As2.4, As2.5, As.6, As2.7, As2.8
+  )
+
+write_xlsx(dt_export, "O:/Prosjekt/Rusdata/Forsyningsundersokelsen/Data_Forsyn_2015_2024/Analyser 2025/royk_uvektetantall.xlsx")
+
+# (aar = "År", As2.1 = "Norge (butikk)", As2.2 = "Taxfree", As2.3 = "Annan", As2.4 = "Sverige (butikk)", As2.5 = "Danmark (butikk)", As2.6 = "Utland", As2.7 = "Norge (nett)", As2.8 = "Utland (nett)", sum_totnroyk = "N røyk")
+
+
+```
+
 
 # Kodebok
 
