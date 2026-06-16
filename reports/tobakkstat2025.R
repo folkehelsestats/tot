@@ -44,8 +44,9 @@ dt[, totPop := fifelse(totPop_n %in% 1:3, 1, 0)]
 ## 1 - daglig
 ## 2 - av og til
 
+# tob1 - Hender det at du røyker? Dette inkluderer kun tobakksholdige produkter, ikke e-sigaretter
 # rule: in 1:2 -> 1; otherwise (incl. NA) -> 0
-dt[, royk1 := data.table::fifelse(tob1  %in% 1:2, 1L, 0L, na = 0L)]
+dt[, royk1 := data.table::fifelse(tob1  %in% 1:2, 1L, 0L, na = 0L)] 
 dt[, royk2 := data.table::fifelse(tob2  %in% 1:2, 1L, 0L, na = 0L)]
 dt[, snus1  := data.table::fifelse(tob60 %in% 1:2, 1L, 0L, na = 0L)]
 dt[, esig1  := data.table::fifelse(tobe %in% 1:2, 1L, 0L, na = 0L)]
@@ -69,9 +70,71 @@ dt[, combiCat := data.table::fcase(
 
 dt[, combiCase := fifelse(combi3 == 3, 1, 0)]
 
+# Population (denominator)
+# All individuals at least answered yes to one of the 3
 dt[, popSub := fifelse(combi3 != 0, 1, NA)]
 
-# Dual bruker, combi bruker inkludert ------------------------------------------
+# Split all different users
+# -----------------------------------------------------------------------------
+source("https://raw.githubusercontent.com/folkehelsestats/toa/refs/heads/main/rusund/functions/fun-percent-weighted.R")
+
+## Denominator -----------------------------------------------------------------
+## Only those who use at lease one of the three
+dtx <- dt[popSub == 1]
+
+dtx[, .N, keyby = .(combiCat)]
+allcom <- proscat_weighted(x = "kjonn", "combiCat", weight = "vekt", d = dtx, total = TRUE)
+
+dfv <- allcom[kjonn == 3, .(combiCat, count, percentage)]
+dfv[, id := c("A", "B", "C", "A,B", "B,C", "A,B,C", "A,C")]
+dfv[, type := c(rep("set", 3), rep("intersect", 4))]
+vars <- c("combiCat", "count", "percentage")
+nvars <- c("name", "n", "value")
+data.table::setnames(dfv, vars, nvars)
+
+dfv[.(name = c("bare royk", "bare snus", "bare esig", "royk+snus", "royk+esig", "snus+esig", "royk+snus+esig"),
+      to = c("Røyk", "Snus", "Esig", "royk+snus", "royk+esig", "snus+esig", "royk+snus+esig") ), on = "name", name := i.to]
+
+## remotes::install_github("folkehelsestats/highdir@venn", force = TRUE)
+
+library(highdir)
+comList <- highdir::hd_venn_df(df = dfv)
+comListGG <- highdir::hd_venn_df(dfv, output = "geom")
+
+vennStat <- hd_make(comList, "venn", backend = "ggplot2", value_suffix = "%", use_names = TRUE) +
+  ggplot2::labs(title = "Totaltobakkbruk", subtitle = "Prosentandel av de som bruker minst ett av produktene", caption = "Kilde: Rusundersøkelsen 2025")
+vennStat
+
+## With highcharter, need to calculate the full values for each set and
+## intersection For example, the value for "Røyk" should include all who use
+## "Røyk", including those who also use "Snus" and/or "Esig". The same applies
+## to the intersections, which should reflect the total count of individuals in
+## those categories. The function to_full_venn calculates the full values for
+## each set and intersection based on the original counts and the combinations
+## of sets. It iterates through each row of the dataframe, checks which sets are
+## included in the id column, and sums the values for those sets to get the full
+## value for that row.
+
+dvv <- data.table::copy(dfv)
+
+to_full_venn <- function(df, id_col = "id", value_col = "value") {
+  ids  <- strsplit(df[[id_col]], ",")
+  vals <- df[[value_col]]
+
+  full_value <- function(target) {
+    keep <- vapply(ids, function(s) all(target %in% s), logical(1))
+    sum(vals[keep])
+  }
+
+  df$full_value <- vapply(ids, full_value, numeric(1))
+  df
+}
+
+df2 <- to_full_venn(dvv)
+df_full[c("name", "id", "value", "full_value")]
+
+
+# Dual bruker, combi 3 bruker inkludert ------------------------------------------
 dt[, dual_rs_n := royk2 + snus1]   # royk + snus
 dt[, dual_re_n := royk2 + esig1]   # royk + esig
 dt[, dual_se_n := snus1 + esig1]   # snus + esig
@@ -169,11 +232,11 @@ data.table::setnames(rsAge, "dual_rs", "dual")
 
 rsWide <- dcast(rsAge, alder ~ dual, value.var = "percentage")
 
-highchart() |>
-  hc_chart(type = "column") |>
-  hc_xAxis(categories = rsWide$alder) |>
-  hc_plotOptions(column = list(stacking = "normal"))|>
-  hc_add_series(name = "dual", data = rsWide$`1`, stack = "stack1")
+# highchart() |>
+#   hc_chart(type = "column") |>
+#   hc_xAxis(categories = rsWide$alder) |>
+#   hc_plotOptions(column = list(stacking = "normal"))|>
+#   hc_add_series(name = "dual", data = rsWide$`1`, stack = "stack1")
 
 
 
