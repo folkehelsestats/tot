@@ -133,9 +133,21 @@ dfv[.(name = c("bare royk", "bare snus", "bare esig", "royk+snus", "royk+esig", 
 
 # remotes::install_github("folkehelsestats/highdir@dev", force = TRUE)
 
+dfv2 <- copy(dfv)
+vars <- c("combiCat", "count", "percentage")
+nvars <- c("name", "n", "value")
+data.table::setnames(dfv2, vars, nvars)
+dfv2[, type := c(rep("set", 3), rep("intersect", 4))]
+dfv2[, id := c("A", "B", "C", "A,B", "B,C", "A,B,C", "A,C")]
+
+dfv2[.(name = c("bare royk", "bare snus", "bare esig", "royk+snus", "royk+esig", "snus+esig", "royk+snus+esig"),
+      to = c("Røyk", "Snus", "Esig", "royk+snus", "royk+esig", "snus+esig", "royk+snus+esig") ), on = "name", name := i.to]
+
+
 library(highdir)
-comList <- highdir::hd_venn_df(df = dfv)
-comListGG <- highdir::hd_venn_df(dfv, output = "geom")
+
+comList <- highdir::hd_venn_df(df = dfv2)
+comListGG <- highdir::hd_venn_df(dfv2, output = "geom")
 
 vennStat <- hd_make(comList, "venn", backend = "ggplot2", value_suffix = "%", use_names = TRUE) +
   ggplot2::labs(title = "Totaltobakkbruk", subtitle = "Prosentandel av de som bruker minst ett av produktene", caption = "Kilde: Rusundersøkelsen 2025")
