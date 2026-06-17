@@ -16,8 +16,15 @@ source("https://raw.githubusercontent.com/folkehelsestats/toa/refs/heads/main/ru
 ## -----------------------------------------
 ## 2025 data
 ## -----------------
-dt <- readRDS(file.path(Rususdata, "Rusus_2025", "rusus2025_20251126.rds"))
+# dt <- data.table::fread(file.path(Rususdata, "temp", "individer_tobakkgroup.csv"))
+# dt <- data.table::fread(file.path(Rususdata, "Rusus_2025/rus2025_v4", "rus2025_fhi_hdir.csv"))
+
+dt <- readRDS(file.path(Rususdata, "Rusus_2025", "rusus2025_20251126_with_id.rds"))
 setDT(dt)
+
+# dt[, id := .I]
+# data.table::setcolorder(dt, "id")
+# saveRDS(dt, file.path(Rususdata, "Rusus_2025", "rusus2025_20251126_with_id.rds"))
 
 setnames(dt, names(dt), tolower(names(dt)))
 
@@ -68,6 +75,35 @@ dt[, combiCat := data.table::fcase(
   default = NA_character_
 )]
 
+dt[, combiCatInt := data.table::fcase(
+  combi3 == 3L, 7L,
+  combi3 == 2L & royk2 == 1L & snus1 == 1L, 6L,
+  combi3 == 2L & royk2 == 1L & esig1 == 1L, 5L,
+  combi3 == 2L & snus1  == 1L & esig1 == 1L,4L,
+  combi3 == 1L & royk2 == 1L,                3L,
+  combi3 == 1L & snus1  == 1L,               2L,
+  combi3 == 1L & esig1  == 1L,               1L,
+  combi3 == 0L,                              0L,
+  default = NA_integer_
+)]
+
+# Key: <combiCatInt, combiCat>
+#    combiCatInt       combiCat     N
+#          <int>         <char> <int>
+# 1:           0           none  3239
+# 2:           1      bare esig    50
+# 3:           2      bare snus   606
+# 4:           3      bare royk   403
+# 5:           4      snus+esig    34
+# 6:           5      royk+esig    60
+# 7:           6      royk+snus   175
+# 8:           7 royk+snus+esig    47
+
+# Bare røykere blant kvinner
+roykvinner <- dt[kjonn == 2 & combiCatInt == 3, .(id, kjonn, alder, combiCat, tob2, tob60, tobe)]
+# saveRDS(roykvinner, file.path(Rususdata, "temp", "roykvinner.rds"))
+
+
 dt[, combiCase := fifelse(combi3 == 3, 1, 0)]
 
 # Population (denominator)
@@ -95,7 +131,7 @@ data.table::setnames(dfv, vars, nvars)
 dfv[.(name = c("bare royk", "bare snus", "bare esig", "royk+snus", "royk+esig", "snus+esig", "royk+snus+esig"),
       to = c("Røyk", "Snus", "Esig", "royk+snus", "royk+esig", "snus+esig", "royk+snus+esig") ), on = "name", name := i.to]
 
-## remotes::install_github("folkehelsestats/highdir@venn", force = TRUE)
+# remotes::install_github("folkehelsestats/highdir@dev", force = TRUE)
 
 library(highdir)
 comList <- highdir::hd_venn_df(df = dfv)
