@@ -118,10 +118,13 @@ source("https://raw.githubusercontent.com/folkehelsestats/toa/refs/heads/main/ru
 ## Only those who use at lease one of the three
 dtx <- dt[popSub == 1]
 
+# dty <- dtx[alder <= 24]
+# dtx <- copy(dty)
+
 dtx[, .N, keyby = .(combiCat)]
 allcom <- proscat_weighted(x = "kjonn", "combiCat", weight = "vekt", d = dtx, total = TRUE)
 
-dfv <- allcom[kjonn == 3, .(combiCat, count, percentage)]
+dfv <- allcom[kjonn == 3, .(combiCat, count, percentage)] # 1 - menn 2 - kvinner 3 - totalt
 dfv[, id := c("A", "B", "C", "A,B", "B,C", "A,B,C", "A,C")]
 dfv[, type := c(rep("set", 3), rep("intersect", 4))]
 vars <- c("combiCat", "count", "percentage")
@@ -150,7 +153,7 @@ comList <- highdir::hd_venn_df(df = dfv2)
 comListGG <- highdir::hd_venn_df(dfv2, output = "geom")
 
 vennStat <- hd_make(comList, "venn", backend = "ggplot2", value_suffix = "%", use_names = TRUE) +
-  ggplot2::labs(title = "Totaltobakkbruk", subtitle = "Prosentandel av de som bruker minst ett av produktene", caption = "Kilde: Rusundersøkelsen 2025")
+  ggplot2::labs(title = "Totaltobakkbruk", subtitle = "Prosentandel av de som bruker minst ett av produktene bland 16-24 år", caption = "Kilde: Rusundersøkelsen 2025")
 vennStat
 
 ## With highcharter, need to calculate the full values for each set and
