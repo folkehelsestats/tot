@@ -159,6 +159,10 @@ reshape long
 reshape long Antall, i(Kvt Lufthavn Utsalg) j(Gruppe) string
 label var Gruppe "Gruppe"
 
+/* Eksporterer dette til kobling fremover
+export delimited using O:\Prosjekt\Rusdata\Omsetning\Taxfree_originalfiler\tob_2023-2025.csv, replace 
+*/
+
 
 
 ********************************************************************************

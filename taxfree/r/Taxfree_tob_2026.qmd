@@ -1,0 +1,879 @@
+---
+title: "Taxfree_tob"
+format: html
+editor: visual
+---
+
+## ARN laste inn
+
+### 2026Q1
+
+```{r}
+
+### CLAUDE ###
+
+# Forutsetninger for kode:
+#   * excel-oppsett likt som 2026q1 ARN
+#   * Flyplass har kun ett ord i navn
+#   *
+
+# ============================================================================
+#  Import + reshape av taxfree-ark ("Tilpasset") fra wide til ryddig long-format
+#  Kjernepakke: data.table (+ readxl til selve innlesinga)
+# ============================================================================
+
+library(data.table)
+library(readxl)
+
+wd <- "O:/Prosjekt/Rusdata/Omsetning/Taxfree_originalfiler/Airport Retail Norway/2026"
+setwd(wd)
+
+# æøå problematikk:
+Sys.setlocale("LC_ALL", "nb-NO.UTF-8")
+
+fil <- "ARN Sirius Q1 2026.xlsx"
+path <- file.path(wd, fil)
+# path <- "O:/Prosjekt/Rusdata/Omsetning/Taxfree_originalfiler/Airport Retail Norway/2026/ARN Sirius Q1 2026.xlsx"      # <-- endre til din filsti
+ark  <- "Tilpasset"
+kvartal  <- "2026q1"        # fast kvartal
+
+# ----------------------------------------------------------------------------
+# 1) Les header-rader og data HVER FOR SEG.
+#    Leses de sammen, blir tallkolonnene tvunget til tekst pga. tekst i
+#    header-radene. Med skip = 2 lar vi readxl tolke talltypene riktig.
+# ----------------------------------------------------------------------------
+hdr <- as.data.table(read_excel(path, sheet = ark, col_names = FALSE, n_max = 2))
+dt  <- as.data.table(read_excel(path, sheet = ark, col_names = FALSE, skip  = 2))
+
+# ----------------------------------------------------------------------------
+# 2) Kombiner de to header-radene til meningsfulle kolonnenavn.
+#    Rad 1 = "Flyplass Utsalg"  (kan være fletta -> leses som NA)
+#    Rad 2 = enhet (kg / liter / antall)
+# ----------------------------------------------------------------------------
+h1 <- trimws(as.character(unlist(hdr[1])))   # flyplass + utsalg
+h2 <- trimws(as.character(unlist(hdr[2])))   # enhet
+
+# Fyll fram fletta celler i rad 1 (fletta celler leses som NA av readxl).
+# Funksjonen er idempotent: om navnene allerede er gjentatt skjer ingenting.
+locf <- function(x) {
+  x[x %in% c("", "NA")] <- NA
+  for (i in seq_along(x)) if (i > 1L && is.na(x[i])) x[i] <- x[i - 1L]
+  x
+}
+h1 <- locf(h1)
+
+# Bygg navn på forma "<Flyplass Utsalg>__<enhet>"; kolonne 1 er varegruppe.
+nm     <- paste(h1, h2, sep = "__")
+nm[1]  <- "varegruppe"
+setnames(dt, nm)
+
+# ----------------------------------------------------------------------------
+# 3) Wide -> long. Alle tallkolonnene smeltes; varegruppe holdes som id.
+# ----------------------------------------------------------------------------
+long <- melt(
+  dt,
+  id.vars         = "varegruppe",
+  variable.name   = "kolonne",
+  value.name      = "verdi",
+  variable.factor = FALSE
+)
+
+# ----------------------------------------------------------------------------
+# 4) Del kolonnenavnet i flyplass / utsalg / variabel.
+#    Splitt først på "__" for å skille enheten fra "Flyplass Utsalg".
+#    Flyplass = første ord, utsalg = resten (tomt => "total").
+# ----------------------------------------------------------------------------
+long[, c("fly_uts", "variabel") := tstrsplit(kolonne, "__", fixed = TRUE)]
+long[, flyplass1 := sub(".*\\s([^ ]+\\s[^ ]+)$", "\\1", fly_uts)] # de to siste ordene
+long[, flyplass := sub(" .*", "", sub("^-\\s*", "", flyplass1))]
+long[, utsalg   := sub("^[^ ]+ ?", "", flyplass1)]   # alt etter første ord
+long[!utsalg %in% c("Departure", "Arrival"), utsalg := "total"] # det som ikke er arr eller dep, settes til total
+long[, utsalg   := tolower(utsalg)]                # departure / arrival / total
+long[ , enhet := sub(".* ", "", variabel)]        # kg / liter / antall
+long[, enhet := tolower(trimws(enhet))]      # kg / liter / antall
+long[, varegruppe   := tolower(varegruppe)]                # varegruppe små bokstaver
+
+long[, c("fly_uts", "variabel", "flyplass1") := NULL] # fjerne unødvendige kolonner
+
+# Sletter varegrupper jeg ikke skal he med
+unique(long$varegruppe)                        # se oversikt over varegruppe
+long <- long[!(varegruppe %in% c("liqueur tax paid", "soft drinks", 
+                                 "cigarette paper", "beer tax paid",
+                                 "wine tax paid", "grand total"))]
+
+long [ , gruppe := varegruppe]
+
+# Endre til overordna varegrupper (tobakk og øl)
+  long[, gruppe := fcase(gruppe %chin% c("champagne", "sparkling wine", "wine"),         "vin",
+                         gruppe %chin% c("sherry & port & fruit", "vermouth"),           "hetvin",
+                         gruppe %chin% c("beer"),                                        "øl",
+                         gruppe %chin% c("aquavit", "armagnac", "brandy", 
+                                         "cognac", "clear spirits (with additives)",
+                                         "digestif & aperitif", 
+                                         "fruitbrandy & grappa", 
+                                         "fruity spirits & other premix", 
+                                         "gin & genever",
+                                         "liqueur", "miscellaneous spirit", 
+                                         "rum", "tequila", "vodka", 
+                                         "whisk(e)y"),                                   "brennevin",
+                         default = gruppe)]
+  
+  long[, gruppe := fcase(gruppe %chin% c("cigarettes duty free"),                      "sigaretter",
+                         gruppe %chin% c("Nicotine free Snus"),                        "nikotinfrisnus",
+                         gruppe %chin% c("cigars & cigarillo df"),                     "sigarer",
+                         gruppe %chin% c("tobacco  df"),                               "tobakk",
+                         default = gruppe)]
+
+  unique(long$gruppe)                        
+  
+  long[, utsalg := fcase(utsalg %chin% c("departure"),                                "avgang",
+                         utsalg %chin% c("arrival"),                                  "ankomst",
+                         default = utsalg)]
+  
+  long[, kvt := kvartal]
+
+# ----------------------------------------------------------------------------
+# 5) + 6) Long -> ryddig: enhetene (kg/liter/antall) blir egne KOLONNER,
+#          mens flyplass + utsalg blir RADER under hver varegruppe.
+# ----------------------------------------------------------------------------
+  
+# Fordi det er duplikater, må jeg summere:
+result_ARN <- dcast(
+  long,
+  kvt + gruppe + flyplass + utsalg ~ enhet,
+  value.var = "verdi",
+  fun.aggregate = sum,
+  na.rm = TRUE
+)
+
+  
+
+# Gi "quantity" ønsket variabelnavn
+setnames(result_ARN, "quantity", "enhet_antall", skip_absent = TRUE)
+
+
+# ----------------------------------------------------------------------------
+# 7) Legg til fast kvartal og antall-kolonne (kg/l kombinert)
+# ----------------------------------------------------------------------------
+
+# Antall-variabel som har l for drikkevarer og kg for tobakksvarer.
+result_ARN[, antall := l]
+result_ARN[is.na(antall), antall := kg]
+
+result_ARN[, c("kg", "l") := NULL] # fjerne unødvendige kolonner
+
+
+
+
+# ----------------------------------------------------------------------------
+# 8) Rydd rekkefølge på kolonner og rader -> analyseklart datasett
+# ----------------------------------------------------------------------------
+setcolorder(result_ARN,
+            c("flyplass", "utsalg", "kvt", "gruppe",
+              "antall", "enhet_antall"))      ## rekkefølge på kolonner
+setorder(result_ARN, flyplass, utsalg, gruppe) ## sorterer rader
+
+
+result_ARN[]
+
+
+```
+
+### 2026Q2
+
+
+
+
+
+### Oppsett, import og rens (tidligere)
+
+```{r}
+
+## Oppsett og working directory og importer fil (alt i ett)
+library(data.table)
+library(readxl)
+
+# æøå problematikk:
+Sys.setlocale("LC_ALL", "nb-NO.UTF-8")
+
+setwd ("O:/Prosjekt/Rusdata/Omsetning/Taxfree_originalfiler/Airport Retail Norway/")
+dt <- as.data.table(read_excel("ARN 2023-2025.xlsx", sheet = "Ark1"))
+
+## Import og rensing:
+
+# Kvartal
+library(zoo)
+dt[, Kvt := as.yearqtr(År + (Kvartal - 1)/4)]
+dt[, c("År", "Kvartal") := NULL]
+
+unique(dt$Kvt)
+
+
+# Dropping
+dt <- dt[Flyplass != ""]
+dt <- dt[!Varegruppe %in% c("Grand Total", "Cigarette paper")]
+
+# Gruppe
+dt[, Gruppe := fifelse(Varegruppe == "300 - Tobacco", "AllTobakk",
+                fifelse(Varegruppe == "Cigarettes Duty Free", "Sigaretter",
+                fifelse(Varegruppe == "Cigars & Cigarillo DF", "Sigarer",
+                fifelse(Varegruppe == "Snus", "Snus",
+                fifelse(Varegruppe == "Tobacco  DF", "Tobakk", "")))))]
+
+dt <- dt[Gruppe != ""]
+dt[, liter := NULL]
+
+
+# antall_leveranse markering:
+dt[, antall_leveranse := 0]
+dt[Varegruppe == "300 - Tobacco", antall_leveranse := 1]
+
+# Missing → 0
+dt[is.na(kg) & antall_leveranse == 0, kg := 0]
+dt[is.na(enhet_antall) & antall_leveranse == 0, enhet_antall := 0]
+
+
+# Utsalg
+dt[, Utsalg := fcase(
+  Utsalg == "Arrival", "Ankomst",
+  Utsalg == "Departure", "Avgang",
+  Utsalg %in% c("Nonschengen", "", NA), "Total",
+  default = Utsalg
+)]
+
+# Rename
+setnames(dt, "Flyplass", "Lufthavn")
+
+# Kvartalsnummer
+dt[, k_nr := as.integer(cycle(Kvt))]
+
+
+## DEL 1a: Faktor (kg/enhet)
+faktor_sub_tob <- copy(dt)
+
+faktor_sub_tob <- faktor_sub_tob[
+  Kvt < as.yearqtr("2025 Q1") &
+  Kvt > as.yearqtr("2023 Q4") &
+  Lufthavn == "Haugesund" &
+  antall_leveranse == 0 &
+  kg > 0
+]
+
+faktor_sub_tob[, faktor_sub := kg / enhet_antall]
+
+# Usikker på om jeg trenger de to neste
+    faktor_sub_tob <- faktor_sub_tob[, .(Gruppe, faktor_sub, k_nr)]
+    fwrite(faktor_sub_tob, "faktor_sub_tob.csv")
+
+
+## DEl 1b: Sesongandeler:
+andel_sesong_tob <- copy(dt)
+
+andel_sesong_tob <- andel_sesong_tob[
+  Kvt < as.yearqtr("2025 Q1") &
+  Kvt > as.yearqtr("2023 Q4") &
+  Lufthavn == "Haugesund" &
+  antall_leveranse == 0 &
+  enhet_antall > 0
+]
+
+
+andel_sesong_tob <- andel_sesong_tob[
+  , .(ant_sub = sum(enhet_antall)), by = .(Gruppe, k_nr)
+]
+
+andel_sesong_tob[, ant_total := sum(ant_sub), by = k_nr]
+andel_sesong_tob[, andel := ant_sub / ant_total]
+
+# Kontroll
+andel_sesong_tob[, sum_andel := sum(andel), by = k_nr]
+stopifnot(all(abs(andel_sesong_tob$sum_andel - 1) < 0.001))
+
+andel_sesong_tob <- andel_sesong_tob[, .(Gruppe, k_nr, andel)]
+
+# fwrite(andel_sesong_tob, "andel_sesong_tob.csv")
+
+# Merge
+andel_faktor_tob <- merge(
+  andel_sesong_tob,
+  faktor_sub_tob,
+  by = c("Gruppe", "k_nr"),
+  all = FALSE
+)
+
+andel_faktor_tob[, new := 1]
+
+# fwrite(andel_faktor_tob, "andel_faktor_tob.csv")
+
+
+## DEL 1c: Estimater Haugesund:
+
+FORTSETT HER!
+  
+  
+library(data.table)
+library(zoo)
+
+# Start
+est <- copy(dt[Lufthavn == "Haugesund"])
+
+# 🔹 1. Definer hvilke rader som skal ekspanderes (tilsvarer expand if ...)
+cond <- est$antall_leveranse == 0 &
+        cycle(est$Kvt) == 2 &                     # Q2
+        floor(as.numeric(est$Kvt)) == 2023        # år
+
+# 🔹 2. Lag ekspandert del (3 kopier av hver rad)
+est_expanded <- est[cond][rep(1:.N, each = 3)]
+
+# 🔹 3. Resten av data (ikke ekspanderte)
+est_rest <- est[!cond]
+
+# 🔹 4. Kombiner
+est <- rbindlist(list(est_rest, est_expanded), use.names = TRUE)
+
+# 🔹 5. Lag indeks (som i Stata _n)
+setorder(est, Lufthavn, Kvt)
+est[, idx := .I]
+
+# 🔹 6. Marker nye rader (tilsvarer new == 1)
+est[, new := 0L]
+est[idx >= 47, new := 1L]
+
+# 🔹 7. Sett NA for estimerte rader
+est[new == 1, `:=`(
+  kg = NA_real_,
+  enhet_antall = NA_real_
+)]
+
+# 🔹 8. Flytt noen rader til Q1 (som i Stata)
+est[idx %in% c(47, 49, 51, 53),
+    Kvt := as.yearqtr("2023 Q1")]
+
+# 🔹 9. Merge med andel + faktor
+est <- merge(
+  est,
+  andel_faktor_tob,
+  by = c("Gruppe", "k_nr"),
+  all.x = TRUE
+)
+
+# 🔹 10. Beregn antall
+est[new == 1 & Kvt == as.yearqtr("2023 Q1"),
+    antall := 1923 * andel]
+
+est[new == 1 & cycle(Kvt) == 2 & floor(as.numeric(Kvt)) == 2023,
+    antall := 1060 * andel]
+
+# 🔹 11. Beregn kg
+est[new == 1, kg_est := antall * faktor_sub]
+
+# 🔹 12. Sett inn estimater
+est[new == 1, `:=`(
+  kg = kg_est,
+  enhet_antall = antall
+)]
+
+# 🔹 13. Rydd opp
+est[, c("andel", "faktor_sub", "antall", "kg_est") := NULL]
+
+# 🔹 14. Nytt kvartalsnummer (samme som Stata)
+est[, k_nr := as.integer(cycle(Kvt))]
+
+# 🔹 15. Behold kun estimerte rader
+est <- est[
+  Kvt %in% as.yearqtr(c("2023 Q1", "2023 Q2")) & new == 1,
+  .(Lufthavn, Utsalg, Varegruppe, kg, enhet_antall,
+    Kvt, Gruppe, antall_leveranse, k_nr)
+]
+
+# 🔹 16. Lagre
+fwrite(est, "Haugesund_est_tob.csv")
+
+
+
+
+
+# Merge
+est <- merge(est, andel_faktor_tob, by = c("Gruppe", "k_nr"), all.x = TRUE)
+
+# Beregninger
+est[new == 1 & Kvt == as.yearqtr("2023 Q1"),
+    antall := 1923 * andel]
+
+est[new == 1 & Kvt == as.yearqtr("2023 Q2"),
+    antall := 1060 * andel]
+
+est[new == 1, kg_est := antall * faktor_sub]
+
+est[new == 1, `:=`(
+  kg = kg_est,
+  enhet_antall = antall
+)]
+
+# Rydding
+est[, c("andel", "faktor_sub", "antall", "kg_est") := NULL]
+
+est[, k_nr := as.integer(cycle(Kvt))]
+
+est <- est[
+  Kvt %in% as.yearqtr(c("2023 Q1", "2023 Q2")) & new == 1,
+  .(Lufthavn, Utsalg, Varegruppe, kg, enhet_antall,
+    Kvt, Gruppe, antall_leveranse, k_nr)
+]
+
+fwrite(est, "Haugesund_est_tob.csv")
+
+
+## Append og aggregasjon:
+
+dt_all <- rbindlist(list(dt, est), fill = TRUE)
+
+dt_all <- dt_all[antall_leveranse != 1]
+
+dt_all <- dt_all[
+  , .(kg = sum(kg), enhet_antall = sum(enhet_antall)),
+  by = .(Lufthavn, Utsalg, Gruppe, Kvt)
+]
+
+dt_all <- dt_all[Gruppe != "AllTobakk"]
+
+
+## Klargjør fil:
+setnames(dt_all, "kg", "Antall")
+
+setorder(dt_all, Lufthavn, Utsalg, Gruppe, Kvt)
+
+dt_all <- dt_all[, .(Lufthavn, Utsalg, Kvt, Gruppe, Antall, enhet_antall)]
+
+fwrite(dt_all, "ARN_2023-2025_tob.csv")
+``
+
+
+```
+
+
+
+
+```{r}
+
+
+
+```
+
+
+## TRN
+
+### 2026Q1
+
+
+```{r}
+
+# ============================================================================
+#  Import + reshape av "R_Report_to_public_health_NO_Q1_2026"
+#  -> samme analyseklare long-format som taxfree-arket.
+#
+#  Layout i denne rapporten:
+#    Kol A  : kvartal / kalenderår (periode)
+#    Kol B  : varegruppe
+#    Kol C+ : data, med TRE header-rader:
+#               rad 1 = lufthavn        (som regel fletta over blokka si)
+#               rad 2 = arrival? Y / N  (Y = arrival, N = departure) - i hver celle
+#               rad 3 = enhet           (pc / kg / l)
+#    Rad 4  : overskrifter (hoppes over)
+#    Rad 5+ : data
+# ============================================================================
+
+library(data.table)
+library(readxl)
+# æøå problematikk:
+Sys.setlocale("LC_ALL", "nb-NO.UTF-8")
+
+# ----------------------------------------------------------------------------
+# 0) Arbeidskatalog + filsti
+# ----------------------------------------------------------------------------
+wd   <- "O:/Prosjekt/Rusdata/Omsetning/Taxfree_originalfiler/Travel Retail Norway/2026"   # <-- endre til din mappe
+setwd(wd)
+fil  <- "R_Report_to_public_health_NO_Q1_2026.xlsx"   # <-- sjekk filendelse
+path <- file.path(wd, fil)
+ark  <- "Sheet1"                                             # <-- arknr/-navn ved behov
+kvartal  <- "2026q1"        # fast kvartal
+
+# Hjelpefunksjon: fyll fram fletta celler (NA -> forrige verdi). Idempotent,
+# så den gjør ingenting om verdien allerede står i hver celle.
+locf <- function(x) {
+  x[x %in% c("", "NA")] <- NA
+  for (i in seq_along(x)) if (i > 1L && is.na(x[i])) x[i] <- x[i - 1L]
+  x
+}
+
+# ----------------------------------------------------------------------------
+# 1) Les de fire header-radene og datadelen hver for seg.
+#    (skip = 4 lar readxl tolke talltypene i datakolonnene riktig.)
+# ----------------------------------------------------------------------------
+hdr <- as.data.table(read_excel(path, sheet = ark, col_names = FALSE, n_max = 4))
+dat <- as.data.table(read_excel(path, sheet = ark, col_names = FALSE, skip  = 4))
+
+# ----------------------------------------------------------------------------
+# 2) Hent de tre relevante header-radene (rad 4 = overskrifter, ikke i bruk).
+#    Rad 1 (lufthavn) er typisk fletta -> fyll fram.
+#    Rad 2 (Y/N) og rad 3 (enhet) står i hver celle -> brukes som de er.
+# ----------------------------------------------------------------------------
+h1 <- locf(sub("\\s+.*$", "", trimws(as.character(unlist(hdr[1]))))) # lufthavn
+h2 <-      trimws(as.character(unlist(hdr[2])))    # arrival Y/N
+h3 <- sapply(
+  strsplit(trimws(as.character(unlist(hdr[3]))), "\\s+"),
+  function(x) if (length(x) >= 3) x[3] else NA_character_
+)                                                               # enhet (pc/kg/l)
+# Skulle Y/N likevel være fletta over de tre enhetene: h2 <- locf(trimws(...))
+
+# ----------------------------------------------------------------------------
+# 3) Bygg kolonnenavn "<lufthavn>__<Y/N>__<enhet>". Kol 1 og 2 navngis manuelt.
+# ----------------------------------------------------------------------------
+nm    <- paste(h1, h2, h3, sep = "__")
+nm[1] <- "kvartal"
+nm[2] <- "varegruppe"
+setnames(dat, nm)
+
+# Vært obs på at enhet er antall for l/kg der det ikke eksisterer.
+# F.eks. for alkohol er antall (pc) satt inn i stedet for missing.
+
+# Periode står ofte bare på øverste rad (fletta nedover) -> fyll fram og lager likt som ARN-fil.
+  setnames(dat, "kvartal", "kvt")
+  dat[, kvt := kvartal]
+
+
+# ----------------------------------------------------------------------------
+# 4) Wide -> long. Begge id-kolonnene (kvartal, varegruppe) holdes utenfor.
+# ----------------------------------------------------------------------------
+long <- melt(
+  dat,
+  id.vars         = c("kvt", "varegruppe"),
+  variable.name   = "kolonne",
+  value.name      = "verdi",
+  variable.factor = FALSE
+)
+
+  # Vært obs på at enhet er antall for l/kg der det ikke eksisterer.
+  # F.eks. for alkohol er antall (pc) satt inn i stedet for missing.
+  
+# ----------------------------------------------------------------------------
+# 5) Del kolonnenavnet på "__" -> lufthavn / Y-N / enhet.
+#    Lufthavn ligger i egen header-celle, så flerords navn er uproblematisk.
+# ----------------------------------------------------------------------------
+long[, c("flyplass", "arr", "enhet") := tstrsplit(kolonne, "__", fixed = TRUE)]
+
+# ----------------------------------------------------------------------------
+# 6) Omkod til ønskede verdier og fjerne unødvendige variabler
+#    Flyplass: forkortelsen til fulle navn
+#    utsalg:  Y = arrival, N = departure, alt annet = total
+#    variabel: pc -> enhet_antall, l -> liter, kg -> kg
+# ----------------------------------------------------------------------------
+long[, flyplass := fcase(
+  flyplass == "BGO",  "Bergen",
+  flyplass == "OSL", "Oslo",
+  flyplass == "SVG",  "Stavanger",
+  flyplass == "TRD",  "Trondheim",
+  default = flyplass
+)]
+  
+long[, arr    := toupper(trimws(arr))]
+long[, utsalg := fcase(arr == "Y", "ankomst",
+                       arr == "N", "avgang",
+                       default    = "total")]
+
+long[, enhet    := tolower(trimws(enhet))]
+long[, variabel := fcase(enhet %chin% c("(kg)"),               "kg",
+                         enhet %chin% c("(l)", "liter"),       "l",
+                         enhet %chin% c("(pc)", "pcs", "stk"), "enhet_antall",
+                         default = enhet)]
+
+  # Fjerne unødvendige kolonner
+long[, c("kolonne", "arr", "enhet") := NULL] # fjerne unødvendige kolonner
+
+
+# ----------------------------------------------------------------------------
+# 7) Long -> ryddig: enhetene blir kolonner, lufthavn/utsalg blir rader.
+#   Må første kollapse da hver flyplass har flere rader,
+# ----------------------------------------------------------------------------
+alkohol <- c("Strong Wine", "Sparkling Wine", "Table Wine", "Spirits", "Beer", "vin", "hetvin", "øl", "brennevin")
+tobakk <- c("Snus", "Nicotine free Snus", "Cigarettes", "Cigars", "Tobacco", "sigarer", "sigaretter", "snus", "tobakk")
+
+
+long [ , gruppe := varegruppe]
+# Endre til overordna varegrupper (tobakk og øl)
+  long[, gruppe := fcase(gruppe %chin% c("Sparkling Wine", "Table Wine"),    "vin",
+                         gruppe %chin% c("Strong Wine"),                         "hetvin",
+                         gruppe %chin% c("Beer"),                                "øl",
+                         gruppe %chin% c("Spirits"),                             "brennevin",
+                         default = gruppe)]
+  
+  long[, gruppe := fcase(gruppe %chin% c("Cigarettes"),                      "sigaretter",
+                         gruppe %chin% c("Nicotine free Snus"),                  "nikotinfrisnus",
+                         gruppe %chin% c("Cigars"),                              "sigarer",
+                         gruppe %chin% c("Tobacco"),                             "tobakk",
+                         default = gruppe)]
+
+  
+# Fordi det er duplikater, må jeg summere:
+  
+result_TRNQ1 <- dcast(
+  long,
+  kvt + gruppe + flyplass + utsalg ~ variabel,
+  value.var = "verdi",
+  fun.aggregate = sum,
+  na.rm = TRUE
+)
+
+
+# Antall-variabel som har l for drikkevarer og kg for tobakksvarer.
+result_TRNQ1[, antall := l]
+
+result_TRNQ1[
+  gruppe %in% tobakk,
+  antall := kg
+]
+
+  # Vært obs på at enhet er antall for l/kg der det ikke eksisterer.
+  # F.eks. for alkohol er antall (pc) satt inn i stedet for missing.
+
+# ----------------------------------------------------------------------------
+# 8) Rydd kolonne- og radrekkefølge -> analyseklart datasett.
+# ----------------------------------------------------------------------------
+setcolorder(result_TRNQ1,
+            c("kvt", "gruppe", "flyplass", "utsalg",
+              "kg", "l", "enhet_antall", "antall"))       ## rekkefølge på kolonner
+
+setorder(result_TRNQ1, flyplass, utsalg, gruppe)        ## sorterer rader
+
+result_TRNQ1[, gruppe    := tolower(trimws(gruppe))]
+
+result_TRNQ1[, c("kg", "l") := NULL] # fjerne unødvendige kolonner
+
+result_TRNQ1[]
+
+
+```
+
+
+### 2026Q2
+
+
+
+```{r}
+
+library(data.table)
+library(readxl)
+# æøå problematikk:
+Sys.setlocale("LC_ALL", "nb-NO.UTF-8")
+
+# ----------------------------------------------------------------------------
+# 0) Arbeidskatalog + filsti
+# ----------------------------------------------------------------------------
+wd   <- "O:/Prosjekt/Rusdata/Omsetning/Taxfree_originalfiler/Travel Retail Norway/2026"   # <-- endre til din mappe
+setwd(wd)
+fil  <- "R_Report_to_public_health_NO_Q2_2026.xlsx"   # <-- sjekk filendelse
+path <- file.path(wd, fil)
+ark  <- "Sheet1"                                             # <-- arknr/-navn ved behov
+kvartal  <- "2026q2"        # fast kvartal
+
+# Hjelpefunksjon: fyll fram fletta celler (NA -> forrige verdi). Idempotent,
+# så den gjør ingenting om verdien allerede står i hver celle.
+locf <- function(x) {
+  x[x %in% c("", "NA")] <- NA
+  for (i in seq_along(x)) if (i > 1L && is.na(x[i])) x[i] <- x[i - 1L]
+  x
+}
+
+# ----------------------------------------------------------------------------
+# 1) Les de fire header-radene og datadelen hver for seg.
+#    (skip = 4 lar readxl tolke talltypene i datakolonnene riktig.)
+# ----------------------------------------------------------------------------
+hdr <- as.data.table(read_excel(path, sheet = ark, col_names = FALSE, n_max = 4))
+dat <- as.data.table(read_excel(path, sheet = ark, col_names = FALSE, skip  = 4))
+
+# ----------------------------------------------------------------------------
+# 2) Hent de tre relevante header-radene (rad 4 = overskrifter, ikke i bruk).
+#    Rad 1 (lufthavn) er typisk fletta -> fyll fram.
+#    Rad 2 (Y/N) og rad 3 (enhet) står i hver celle -> brukes som de er.
+# ----------------------------------------------------------------------------
+h1 <- locf(sub("\\s+.*$", "", trimws(as.character(unlist(hdr[1]))))) # lufthavn
+h2 <-      trimws(as.character(unlist(hdr[2])))    # arrival Y/N
+h3 <- sapply(
+  strsplit(trimws(as.character(unlist(hdr[3]))), "\\s+"),
+  function(x) if (length(x) >= 3) x[3] else NA_character_
+)                                                               # enhet (pc/kg/l)
+# Skulle Y/N likevel være fletta over de tre enhetene: h2 <- locf(trimws(...))
+
+# ----------------------------------------------------------------------------
+# 3) Bygg kolonnenavn "<lufthavn>__<Y/N>__<enhet>". Kol 1 og 2 navngis manuelt.
+# ----------------------------------------------------------------------------
+nm    <- paste(h1, h2, h3, sep = "__")
+nm[1] <- "kvartal"
+nm[2] <- "varegruppe"
+setnames(dat, nm)
+
+# Vært obs på at enhet er antall for l/kg der det ikke eksisterer.
+# F.eks. for alkohol er antall (pc) satt inn i stedet for missing.
+
+# Periode står ofte bare på øverste rad (fletta nedover) -> fyll fram og lager likt som ARN-fil.
+  setnames(dat, "kvartal", "kvt")
+  dat[, kvt := kvartal]
+
+
+# ----------------------------------------------------------------------------
+# 4) Wide -> long. Begge id-kolonnene (kvartal, varegruppe) holdes utenfor.
+# ----------------------------------------------------------------------------
+long <- melt(
+  dat,
+  id.vars         = c("kvt", "varegruppe"),
+  variable.name   = "kolonne",
+  value.name      = "verdi",
+  variable.factor = FALSE
+)
+
+  # Vært obs på at enhet er antall for l/kg der det ikke eksisterer.
+  # F.eks. for alkohol er antall (pc) satt inn i stedet for missing.
+  
+# ----------------------------------------------------------------------------
+# 5) Del kolonnenavnet på "__" -> lufthavn / Y-N / enhet.
+#    Lufthavn ligger i egen header-celle, så flerords navn er uproblematisk.
+# ----------------------------------------------------------------------------
+long[, c("flyplass", "arr", "enhet") := tstrsplit(kolonne, "__", fixed = TRUE)]
+
+# ----------------------------------------------------------------------------
+# 6) Omkod til ønskede verdier og fjerne unødvendige variabler
+#    Flyplass: forkortelsen til fulle navn
+#    utsalg:  Y = arrival, N = departure, alt annet = total
+#    variabel: pc -> enhet_antall, l -> liter, kg -> kg
+# ----------------------------------------------------------------------------
+long[, flyplass := fcase(
+  flyplass == "BGO",  "Bergen",
+  flyplass == "OSL", "Oslo",
+  flyplass == "SVG",  "Stavanger",
+  flyplass == "TRD",  "Trondheim",
+  default = flyplass
+)]
+  
+long[, arr    := toupper(trimws(arr))]
+long[, utsalg := fcase(arr == "Y", "ankomst",
+                       arr == "N", "avgang",
+                       default    = "total")]
+
+long[, enhet    := tolower(trimws(enhet))]
+long[, variabel := fcase(enhet %chin% c("(kg)"),               "kg",
+                         enhet %chin% c("(l)", "liter"),       "l",
+                         enhet %chin% c("(pc)", "pcs", "stk"), "enhet_antall",
+                         default = enhet)]
+
+  # Fjerne unødvendige kolonner
+long[, c("kolonne", "arr", "enhet") := NULL] # fjerne unødvendige kolonner
+
+
+# ----------------------------------------------------------------------------
+# 7) Long -> ryddig: enhetene blir kolonner, lufthavn/utsalg blir rader.
+#   Må første kollapse da hver flyplass har flere rader,
+# ----------------------------------------------------------------------------
+alkohol <- c("Strong Wine", "Sparkling Wine", "Table Wine", "Spirits", "Beer", "vin", "hetvin", "øl", "brennevin")
+tobakk <- c("Snus", "Nicotine free Snus", "Cigarettes", "Cigars", "Tobacco", "sigarer", "sigaretter", "snus", "tobakk")
+
+
+long [ , gruppe := varegruppe]
+# Endre til overordna varegrupper (tobakk og øl)
+  long[, gruppe := fcase(gruppe %chin% c("Sparkling Wine", "Table Wine"),    "vin",
+                         gruppe %chin% c("Strong Wine"),                         "hetvin",
+                         gruppe %chin% c("Beer"),                                "øl",
+                         gruppe %chin% c("Spirits"),                             "brennevin",
+                         default = gruppe)]
+  
+  long[, gruppe := fcase(gruppe %chin% c("Cigarettes"),                      "sigaretter",
+                         gruppe %chin% c("Nicotine free Snus"),                  "nikotinfrisnus",
+                         gruppe %chin% c("Cigars"),                              "sigarer",
+                         gruppe %chin% c("Tobacco"),                             "tobakk",
+                         default = gruppe)]
+
+  
+# Fordi det er duplikater, må jeg summere:
+  
+result_TRNQ2 <- dcast(
+  long,
+  kvt + gruppe + flyplass + utsalg ~ variabel,
+  value.var = "verdi",
+  fun.aggregate = sum,
+  na.rm = TRUE
+)
+
+
+# Antall-variabel som har l for drikkevarer og kg for tobakksvarer.
+result_TRNQ2[, antall := l]
+
+result_TRNQ2[
+  gruppe %in% tobakk,
+  antall := kg
+]
+
+  # Vært obs på at enhet er antall for l/kg der det ikke eksisterer.
+  # F.eks. for alkohol er antall (pc) satt inn i stedet for missing.
+
+# ----------------------------------------------------------------------------
+# 8) Rydd kolonne- og radrekkefølge -> analyseklart datasett.
+# ----------------------------------------------------------------------------
+setcolorder(result_TRNQ2,
+            c("kvt", "gruppe", "flyplass", "utsalg",
+              "kg", "l", "enhet_antall", "antall"))       ## rekkefølge på kolonner
+
+setorder(result_TRNQ2, flyplass, utsalg, gruppe)        ## sorterer rader
+
+result_TRNQ2[, gruppe    := tolower(trimws(gruppe))]
+
+result_TRNQ2[, c("kg", "l") := NULL] # fjerne unødvendige kolonner
+
+result_TRNQ2[]
+
+
+
+
+
+```
+
+## Koble med gammelt 
+
+
+```{r}
+# ----------------------------------------------------------------------------
+# 0) Importerer tidligere filer og tilpasser de nytt oppsett og varibelnavn
+# ----------------------------------------------------------------------------
+
+library(data.table)
+
+tob <- fread("O:/Prosjekt/Rusdata/Omsetning/Taxfree_originalfiler/tob_2023-2025.csv")
+setnames(tob, "Lufthavn", "flyplass")
+setnames(tob, "Kvt", "kvt")
+setnames(tob, "Gruppe", "gruppe")
+setnames(tob, "Utsalg", "utsalg")
+setnames(tob, "Antall", "antall")
+
+vars <- c("gruppe", "utsalg")
+tob[, (vars) := lapply(.SD, function(x) tolower(trimws(x))),
+           .SDcols = vars]
+ 
+toa <- fread("O:/Prosjekt/Rusdata/Omsetning/Taxfree_originalfiler/toa_2023-2025.csv")
+setnames(toa, "Lufthavn", "flyplass")
+setnames(toa, "Kvt", "kvt")
+setnames(toa, "Gruppe", "gruppe")
+setnames(toa, "Utsalg", "utsalg")
+setnames(toa, "Antall", "antall")
+
+toa[, (vars) := lapply(.SD, function(x) tolower(trimws(x))),
+           .SDcols = vars]
+ 
+
+```
+
+
+
+```{r}
+
+```
+
+
+
