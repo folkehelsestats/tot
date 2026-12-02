@@ -149,6 +149,24 @@ ansNew <- paste0("ans3_", 1:8)
 ansOld2012 <- paste0("ans3_", letters[1:8])
 data.table::setnames(DD[["Rus2012"]], ansOld2012, ansNew, skip_absent = T)
 
+## -----------------------------------------------------------------------------
+## Tobakk
+## -----------------------------------------------------------------------------
+(tob <- lapply(DD, function(x) grep("tob", names(x), value = T)))
+sapply(DD, function(x) "tob1" %in% names(x)) #Where to find tob1 
+
+(royk <- lapply(DD, function(x) grep("royk", names(x), value = T)))
+sapply(DD, function(x) "royk1" %in% names(x))
+
+# tob1 and royk1
+royYr <- paste0("Rus", 2012:2014)
+for (i in royYr) {
+  data.table::setDT(DD[[i]])
+  DD[[i]][, tob1 := royk1]
+}
+
+
+
 
 ## Comman column names ------------------ --------------------------------------
 
