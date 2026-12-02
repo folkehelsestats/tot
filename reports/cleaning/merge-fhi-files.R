@@ -158,6 +158,7 @@ sapply(DD, function(x) "tob1" %in% names(x)) #Where to find tob1
 (royk <- lapply(DD, function(x) grep("royk", names(x), value = T)))
 sapply(DD, function(x) "royk1" %in% names(x))
 
+# Hender at røyker -----------------------
 # tob1 and royk1
 royYr <- paste0("Rus", 2012:2014)
 for (i in royYr) {
@@ -165,7 +166,30 @@ for (i in royYr) {
   DD[[i]][, tob1 := royk1]
 }
 
+# Røyker dagling -------------------------
+# Recode royk2 to be as tob2 var
+recode_tob2 <- function(x){
+ x[, tob2 := fcase(royk2 == 1, 1,
+                   royk2 %in% 2:3, 2)]
+}
 
+for (i in royYr){
+  recode_tob2(DD[[i]])
+}
+sapply(DD, function(x) "tob2" %in% names(x))
+
+# Tidligere og aldri røyker --------------
+recode_roykstat <- function(x){
+x[, roykstat2 := fcase(tob1 == 1, 1,
+                       tob2 %in% 2:3, 2,
+                       tob1 == 2 & royk1a == 1, 3,
+                       tob1 == 2 & royk1a == 2, 4)]
+}
+
+for (i in royYr){
+  recode_roykstat(DD[[i]])
+}
+sapply(DD, function(x) "roykstat2" %in% names(x))
 
 
 ## Comman column names ------------------ --------------------------------------
