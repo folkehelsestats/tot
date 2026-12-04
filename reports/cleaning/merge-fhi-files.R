@@ -158,15 +158,18 @@ sapply(DD, function(x) "tob1" %in% names(x)) #Where to find tob1
 (royk <- lapply(DD, function(x) grep("royk", names(x), value = T)))
 sapply(DD, function(x) "royk1" %in% names(x))
 
-# Hender at røyker -----------------------
+## Dataset 2012 to 2014
+## ---------------------
+# Hender at røyker -----
 # tob1 and royk1
 royYr <- paste0("Rus", 2012:2014)
 for (i in royYr) {
   data.table::setDT(DD[[i]])
   DD[[i]][, tob1 := royk1]
 }
+sapply(DD, function(x) "tob1" %in% names(x))
 
-# Røyker dagling -------------------------
+# Røyker dagling ------
 # Recode royk2 to be as tob2 var
 recode_tob2 <- function(x){
  x[, tob2 := fcase(royk2 == 1, 1,
@@ -180,16 +183,48 @@ sapply(DD, function(x) "tob2" %in% names(x))
 
 # Tidligere og aldri røyker --------------
 recode_roykstat <- function(x){
-x[, roykstat2 := fcase(tob1 == 1, 1,
-                       tob2 %in% 2:3, 2,
-                       tob1 == 2 & royk1a == 1, 3,
-                       tob1 == 2 & royk1a == 2, 4)]
+x[, roykstat2 := fcase(tob1 == 1 & tob2 == 1, 1, #Daglig
+                       tob1 == 1 & tob2 == 2, 2, #Av og til
+                       tob1 == 2 & royk1a == 1, 3, #Tidligere
+                       tob1 == 2 & royk1a == 2, 4)] #Aldri
 }
 
 for (i in royYr){
   recode_roykstat(DD[[i]])
 }
 sapply(DD, function(x) "roykstat2" %in% names(x))
+lapply(DD, function(x) grep("royk", names(x), value = T))
+
+
+## Dataset 2015 - 2022
+## --------------------
+library(data.table)
+
+recode_smoking <- function(x) {
+  x <- as.data.table(x)                       # no-op if already a data.table
+  cols <- c("tob1", "tob2", "tob3")
+  x[, (cols) := lapply(.SD, \(v) as.integer(unclass(v))), .SDcols = cols]
+
+  x[, roykstat2 := fcase(
+    tob1 == 1L & tob2 == 1L,    1L,  # Daglig
+    tob1 == 1L & tob2 == 2L,    2L,  # Av og til
+    tob1 == 2L & tob3 %in% 1:2, 3L,  # Tidligere
+    tob1 == 2L & tob3 == 3L,    4L,  # Aldri
+    default = NA_integer_
+  )]
+  x
+}
+
+years1522 <- paste0("Rus", 2015:2022)
+lapply(DD[years1522], recode_smoking)
+
+sapply(DD, function(x) "roykstat2" %in% names(x))
+lapply(DD, function(x) grep("roy", names(x), value = T))
+
+## Dataset 2022 - 2026
+## -------------------
+
+
 
 
 ## Comman column names ------------------ --------------------------------------
