@@ -9,6 +9,11 @@ library(haven)
 # Sti til datasettet
 source("https://raw.githubusercontent.com/folkehelsestats/rusus/refs/heads/main/folder-path.R")
 
+
+# Read clean files for alkohol and illegal rusmidler 2012 -2024 as a list
+DDclean <- readRDS(file.path(Rususdata, "Rusus_samlet/rtu_2012_2024_each.rds"))
+
+
 # All Stata file
 filpath <- file.path(Rususdata, "Rusus_2012_2023\\ORG\\alkohol_rusundersokelsen")
 files <- grep("dta$", list.files(filpath), value = TRUE)
@@ -152,6 +157,10 @@ data.table::setnames(DD[["Rus2012"]], ansOld2012, ansNew, skip_absent = T)
 ## -----------------------------------------------------------------------------
 ## Tobakk
 ## -----------------------------------------------------------------------------
+DD <- data.table::copy(DDclean)
+
+invisible(lapply(DD[names(DD)], data.table::setDT))
+
 (tob <- lapply(DD, function(x) grep("tob", names(x), value = T)))
 sapply(DD, function(x) "tob1" %in% names(x)) #Where to find tob1 
 
@@ -163,10 +172,8 @@ sapply(DD, function(x) "royk1" %in% names(x))
 # Hender at røyker -----
 # tob1 and royk1
 royYr <- paste0("Rus", 2012:2014)
-for (i in royYr) {
-  data.table::setDT(DD[[i]])
-  DD[[i]][, tob1 := royk1]
-}
+
+invisible(lapply(DD[royYr], \(x) x[, tob1 := royk1]))
 sapply(DD, function(x) "tob1" %in% names(x))
 
 # Røyker dagling ------
@@ -176,32 +183,39 @@ recode_tob2 <- function(x){
                    royk2 %in% 2:3, 2)]
 }
 
-for (i in royYr){
-  recode_tob2(DD[[i]])
-}
+DD[royYr] <- lapply(DD[royYr], recode_tob2)
 sapply(DD, function(x) "tob2" %in% names(x))
 
 # Tidligere og aldri røyker --------------
 recode_roykstat <- function(x){
-x[, roykstat2 := fcase(tob1 == 1 & tob2 == 1, 1, #Daglig
-                       tob1 == 1 & tob2 == 2, 2, #Av og til
-                       tob1 == 2 & royk1a == 1, 3, #Tidligere
-                       tob1 == 2 & royk1a == 2, 4)] #Aldri
+  x[, roykstat2 := fcase(tob1 == 1 & tob2 == 1, 1, #Daglig
+                         tob1 == 1 & tob2 == 2, 2, #Av og til
+                         tob1 == 2 & royk1a == 1, 3, #Tidligere
+                         tob1 == 2 & royk1a == 2, 4)] #Aldri
+
+  x[, roykstat2chr := factor(roykstat2,
+                             levels = 1:4,
+                             labels = c("daglig", "avogtil", "tidligere", "aldri"))]
+
+  return(x)
 }
 
-for (i in royYr){
-  recode_roykstat(DD[[i]])
-}
+DD[royYr] <- lapply(DD[royYr], recode_roykstat)
 sapply(DD, function(x) "roykstat2" %in% names(x))
-lapply(DD, function(x) grep("royk", names(x), value = T))
+
+lapply(DD, function(x) grep("tob1", names(x), value = T))
+lapply(DD, function(x) grep("tob2", names(x), value = T))
+lapply(DD, function(x) grep("roykstat2", names(x), value = T))
 
 
 ## Dataset 2015 - 2022
 ## --------------------
 library(data.table)
 
+years1522 <- paste0("Rus", 2015:2022)
+
 recode_smoking <- function(x) {
-  x <- as.data.table(x)                       # no-op if already a data.table
+  x <- data.table::copy(as.data.table(x)) # no-op if already a data.table
   cols <- c("tob1", "tob2", "tob3")
   x[, (cols) := lapply(.SD, \(v) as.integer(unclass(v))), .SDcols = cols]
 
@@ -212,20 +226,60 @@ recode_smoking <- function(x) {
     tob1 == 2L & tob3 == 3L,    4L,  # Aldri
     default = NA_integer_
   )]
-  x
+
+  x[, roykstat2chr := factor(roykstat2,
+                             levels = 1:4,
+                             labels = c("daglig", "avogtil", "tidligere", "aldri"))]
+  return(x)
 }
 
-years1522 <- paste0("Rus", 2015:2022)
-lapply(DD[years1522], recode_smoking)
+DD[years1522] <- lapply(DD[years1522], recode_smoking)
 
 sapply(DD, function(x) "roykstat2" %in% names(x))
 lapply(DD, function(x) grep("roy", names(x), value = T))
 
-## Dataset 2022 - 2026
+lapply(DD, function(x) grep("tob1", names(x), value = T))
+lapply(DD, function(x) grep("tob2", names(x), value = T))
+lapply(DD, function(x) grep("roykstat2", names(x), value = T))
+
+
+## Dataset 2023 - 2024
 ## -------------------
 
+years2324 <- paste0("Rus", 2023:2024)
 
+lapply(DD, function(x) grep("tob13", names(x), value = T))
+lapply(DD, function(x) grep("tob14", names(x), value = T))
 
+recode_smokestat <- function(x){
+  x[, roykstatus := fcase(
+    tob1 == 1 & tob2 == 1, 1, #Daglig
+    tob2 == 2 & tob13 == 1, 2, #Av og til, daglig før
+    tob2 == 2 & tob13 == 2, 3, #Av og til, aldri daglig
+    tob1 == 2 & tob14 == 1, 4, #Ikke nå, daglig før
+    tob1 == 2 & tob14 == 2, 5, #Ikke nå, av og til før
+    tob1 == 2 & tob14 == 3, 6, #Aldri røkt
+    default = NA
+  )]
+
+  ## Rrøykerstatus 1-6: 1 = Daglig, 2 = Av og til, 3 = Tidligere, 4 = Aldri
+  ## for Folkehelseprofilen 2025.
+  x[, roykstat2 := fcase(roykstatus == 1, 1, #Daglig
+                          roykstatus %in% c(2, 3), 2, #Av og til
+                          roykstatus %in% c(4,5), 3, #Tidligere
+                          roykstatus == 6, 4, #Aldri
+                          default = NA)]
+
+  x[, roykstat2chr := factor(roykstat2,
+                             levels = 1:4,
+                             labels = c("daglig", "avogtil", "tidligere", "aldri"))]
+
+  return(x)
+}
+
+DD[years2324] <- lapply(DD[years2324], recode_smokestat)
+
+lapply(DD, function(x) grep("roykstat2", names(x), value = T))
 
 ## Comman column names ------------------ --------------------------------------
 
@@ -240,22 +294,24 @@ varFelles <- Reduce(intersect, lapply(nameDD, tolower))
 ## dput(varFelles)
 
 ComVars <-
-c("nyvekt2", "helse", "drukket1", "drukket2", "drukk2a", "drukk2b",
-"drukk2c", "drukket3", "type1", "type2", "type3", "type4", "type1a",
-"typ1a_uk", "typ1a_mn", "type1b_1", "type1b_2", "type1c_1", "type1c_2",
-"type2a", "typ2a_uk", "typ2a_mn", "type2b_a", "type2b_b", "type2b_1",
-"type2b_2", "type2c_a", "type2c_b", "type2c_1", "type2c_2", "type3a",
-"typ3a_uk", "typ3a_mn", "type3b_a", "type3b_b", "type3b_1", "type3b_2",
-"type3c_a", "type3c_b", "type3c_1", "type3c_2", "type4a", "typ4a_uk",
-"typ4a_mn", "type4b_a", "type4b_b", "type4b_1", "type4b_2", "type4c_a",
-"type4c_b", "type4c_1", "type4c_2", "audit2", "audit3", "can1",
-"can2", "can3", "can4", "can5", "can6", "can7_a", "can7_b", "can7_c",
-"can7_e", "can7sps", "can8", "can8sps", "can9", "can10", "can11",
-"can13", "can14", "ans1", "ans2_a", "ans2_b", "ans2_c", "ans2_d",
-"ans2_e", "ans2_f", "ans2_g", "ans2_h", "ans2sps", "ans3_1",
-"ans3_2", "ans3_3", "ans3_4", "ans3_5", "ans3_6", "ans3_7", "ans3_8",
-"landsdel", "sentralitet", "yrkstat2", "siv", "sivstat", "antpers",
-"antbarn1", "antbarn2", "vekt2", "drukk1b")
+  c("nyvekt2", "helse", "drukket1", "drukket2", "drukk2a", "drukk2b",
+    "drukk2c", "drukket3", "type1", "type2", "type3", "type4", "type1a",
+    "typ1a_uk", "typ1a_mn", "type1b_1", "type1b_2", "type1c_1", "type1c_2",
+    "type2a", "typ2a_uk", "typ2a_mn", "type2b_a", "type2b_b", "type2b_1",
+    "type2b_2", "type2c_a", "type2c_b", "type2c_1", "type2c_2", "type3a",
+    "typ3a_uk", "typ3a_mn", "type3b_a", "type3b_b", "type3b_1", "type3b_2",
+    "type3c_a", "type3c_b", "type3c_1", "type3c_2", "type4a", "typ4a_uk",
+    "typ4a_mn", "type4b_a", "type4b_b", "type4b_1", "type4b_2", "type4c_a",
+    "type4c_b", "type4c_1", "type4c_2", "audit2", "audit3", "can1",
+    "can2", "can3", "can4", "can5", "can6", "can7_a", "can7_b", "can7_c",
+    "can7_e", "can7sps", "can8", "can8sps", "can9", "can10", "can11",
+    "can13", "can14", "ans1", "ans2_a", "ans2_b", "ans2_c", "ans2_d",
+    "ans2_e", "ans2_f", "ans2_g", "ans2_h", "ans2sps", "ans3_1",
+    "ans3_2", "ans3_3", "ans3_4", "ans3_5", "ans3_6", "ans3_7", "ans3_8",
+    "landsdel", "sentralitet", "yrkstat2", "siv", "sivstat", "antpers",
+    "antbarn1", "antbarn2", "vekt2", "drukk1b", "tob1", "tob2", "roykstat2",
+    "roykstat2chr")
+
 
 ## Find which vectors contain selected variable and show matches
 ## Alder --------------
@@ -305,7 +361,9 @@ for (i in seq_len(filnr)){
 }
 
 ddt <- data.table::rbindlist(dd, use.names = TRUE, ignore.attr=TRUE, fill = TRUE)
-source(here::here("rusund", "cleaning", "history", "history-cleaning.R"))
+
+## source(here::here("rusund", "cleaning", "history", "history-cleaning.R"))
+source("https://raw.githubusercontent.com/folkehelsestats/toa/refs/heads/main/rusund/cleaning/history/history-cleaning.R")
 
 DT <- data.table::copy(ddt)
 
